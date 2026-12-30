@@ -15,11 +15,11 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 global $wpdb;
 
 // Delete custom table
-$table_name = $wpdb->prefix . 'simple_login_log';
+$simple_login_log_table = $wpdb->prefix . 'simple_login_log';
 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Uninstall requires dropping custom table
-$sql = "DROP TABLE IF EXISTS {$table_name}";
+$simple_login_log_sql = "DROP TABLE IF EXISTS {$simple_login_log_table}";
 // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name is internal, DROP TABLE required for uninstall
-$wpdb->query( $sql );
+$wpdb->query( $simple_login_log_sql );
 
 // Delete plugin options
 delete_option( 'sll_db_ver' );

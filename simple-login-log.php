@@ -1297,6 +1297,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
 
 if( class_exists( 'SimpleLoginLog' ) )
 {
+    // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- existing public name, kept for compatibility
     $sll = new SimpleLoginLog;
     //Register for activation
     register_activation_hook( __FILE__, array(&$sll, 'install') );
@@ -1339,6 +1340,7 @@ class SLL_List_Table extends WP_List_Table
 
     function column_default($item, $column_name)
     {
+        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- existing public filter, kept for compatibility
         $item = apply_filters('sll-output-data', $item);
 
         //unset existing filter and pagination
