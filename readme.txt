@@ -3,7 +3,7 @@ Contributors: maxchirkov,apiosys
 Tags: login, log, users
 Requires at least: 6.5
 Tested up to: 7.1
-Stable tag: 2.0.2
+Stable tag: 2.1.0
 Requires PHP: 7.4
 License: MIT
 License URI: https://github.com/apio-sys/simple-login-log/blob/main/LICENSE
@@ -39,12 +39,32 @@ Simple log of user logins. Tracks user name, time of login, IP address and brows
 
 Screen Options are available at the top of the Login Log page. Click on the *Screen Options* tab to expand the options section. You'll be able to change the number of results per page as well as hide/display table columns.
 
+== Frequently Asked Questions ==
+
+= My site is behind a reverse proxy or CDN and the log shows the IP address of the proxy =
+
+Since version 2.1.0 the `X-Forwarded-For` header is ignored by default, because any visitor can fake it. List the addresses of your proxies (single IP addresses or CIDR ranges) in a small plugin or in the `functions.php` file of your theme:
+
+`add_filter( 'simple_login_log_trusted_proxies', function() {
+    return array( '10.0.0.5', '192.168.0.0/16' );
+} );`
+
 == Screenshots ==
 
 1. Simple Login Log Settings.
 2. Login Log Management Screen.
 
 == Changelog ==
+= Version 2.1.0 - 2026-12-30 =
+* Security: fixed a PHP object injection vulnerability. Login details are now stored as JSON, and entries from older versions are read without creating objects. Reported by Fernando Bortotti (FreeBSD Brasil) via Patchstack.
+* Security: the log table now uses the character set of WordPress. Existing tables are converted on the first visit to the admin area.
+* Security: failed logins are no longer recorded when "Log Failed Attempts" is not selected.
+* Security: the `X-Forwarded-For` header is no longer trusted by default. If your site is behind a reverse proxy, see the FAQ.
+* Security: values that a spreadsheet could run as a formula are neutralized in the CSV export.
+* Security: added permission checks to the export and delete actions, and a nonce check to the screen options.
+* Fixed: logins with a very long username or IP header were not recorded.
+* Fixed: the database update check ran on every request on multisite and on sites with an empty log.
+
 = Version 2.0.2 - 2026-05-14 =
 * Fixed: broken monthly filters.
 
@@ -148,3 +168,8 @@ Screen Options are available at the top of the Login Log page. Click on the *Scr
 = Translation =
 
 If you would like to contribute, the POT file is available in the *languages* folder. Translation file name convention is *sll-{locale}.mo*, where {locale} is the locale of your language. Fore example, Russian file name would be *sll-ru_RU.po*.
+
+== Upgrade Notice ==
+
+= 2.1.0 =
+Important security release, please update immediately. If your site is behind a reverse proxy, see the FAQ about IP addresses.

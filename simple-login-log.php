@@ -4,7 +4,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
   Plugin Name: Simple Login Log
   Plugin URI: https://apio.systems
   Description: This plugin keeps a log of WordPress user logins. Offers user filtering and export features.
-  Version: 2.0.2
+  Version: 2.1.0
   Author: Joris Le Blansch
   Author URI: https://apio.systems
   License: MIT
@@ -19,8 +19,8 @@ if( !class_exists( 'SimpleLoginLog' ) )
 
  class SimpleLoginLog
  {
-    const VERSION = '2.0.2';
-    private $db_ver = "1.3";
+    const VERSION = '2.1.0';
+    private $db_ver = "1.4";
     public $table = 'simple_login_log';
     private $log_duration = null; //days
     private $opt_name = 'simple_login_log';
@@ -56,7 +56,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
         add_action('admin_init', array($this, 'settings_api_init') );
         add_action('admin_head', array($this, 'screen_options') );
 
-        add_action('plugins_loaded', array($this, 'update_db_check') );
+        add_action('admin_init', array($this, 'update_db_check'), 5 );
 
         add_action( 'init', array($this, 'load_textdomain') );
         add_action( 'init', array($this, 'init_login_actions') );
@@ -120,12 +120,13 @@ if( !class_exists( 'SimpleLoginLog' ) )
         $per_page_field = 'per_page';
         $per_page_option = $current_screen->id . '_' . $per_page_field;
 
-        // phpcs:disable WordPress.Security.NonceVerification.Recommended
-        if( isset($_REQUEST['wp_screen_options']) && isset($_REQUEST['wp_screen_options']['value']) )
+        // Same nonce as the core Screen Options form, which posts to this page.
+        $nonce = isset($_POST['screenoptionnonce']) ? sanitize_text_field( wp_unslash( $_POST['screenoptionnonce'] ) ) : '';
+        if( isset($_POST['wp_screen_options']['value']) && current_user_can('list_users') && wp_verify_nonce($nonce, 'screen-options-nonce') )
         {
-            update_option( $per_page_option, absint( wp_unslash( $_REQUEST['wp_screen_options']['value'] ) ) );
+            $per_page_new = absint( wp_unslash( $_POST['wp_screen_options']['value'] ) );
+            update_option( $per_page_option, max( 1, min( 999, $per_page_new ) ) );
         }
-        // phpcs:enable WordPress.Security.NonceVerification.Recommended
 
         $per_page_val = get_option($per_page_option, 20);
         $args = array('label' => __('Records', 'simple-login-log'), 'default' => $per_page_val );
@@ -145,7 +146,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
         add_action( 'wp_login', array($this, 'login_success') );
 
         //Action on failed login
-        if( isset($this->opt['failed_attempts']) ){
+        if( ! empty( $this->opt['failed_attempts'] ) ){
             add_action( 'wp_login_failed', array($this, 'login_failed') );
         }
 
@@ -216,7 +217,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
 
          $nonce = isset($_REQUEST['_wpnonce']) ? sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) ) : false;
 
-         if (!wp_verify_nonce($nonce, 'delete_sll'))
+         if ( !wp_verify_nonce($nonce, 'delete_sll') || !current_user_can('list_users') )
          {
              return;
          }
@@ -234,181 +235,118 @@ if( !class_exists( 'SimpleLoginLog' ) )
      }
 
     /**
-    * Runs via plugin activation hook & creates a database
+    * Runs via plugin activation hook: creates the log table or upgrades an existing one
     */
     function install()
     {
         global $wpdb;
 
-        if( $this->installed_ver != $this->db_ver )
+        if( $this->installed_ver === $this->db_ver && $this->table_exists() )
+            return;
+
+        if( $this->table_exists() )
         {
-            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $table_exists = $wpdb->get_var(
-                $wpdb->prepare( "SHOW TABLES LIKE %s", $this->table )
-            );
-            // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            
-            if( !$table_exists ){
-                // phpcs:disable WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
-                $sql = "CREATE TABLE `{$this->table}`
-                    (
-                        id INT( 11 ) NOT NULL AUTO_INCREMENT ,
-                        uid INT( 11 ) NOT NULL ,
-                        user_login VARCHAR( 60 ) NOT NULL ,
-                        user_role VARCHAR( 255 ) NOT NULL ,
-                        time DATETIME DEFAULT '0000-00-00 00:00:00' NOT NULL ,
-                        ip VARCHAR( 100 ) NOT NULL ,
-                        login_result VARCHAR (1) ,
-                        data LONGTEXT NOT NULL ,
-                        PRIMARY KEY ( id ) ,
-                        INDEX ( uid, ip, login_result )
-                    );";
-                // phpcs:enable WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+            $done = $this->upgrade_table();
+        }
+        else
+        {
+            $charset_collate = $wpdb->get_charset_collate();
 
-                require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
-                dbDelta($sql);
+            // phpcs:disable WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+            $sql = "CREATE TABLE `{$this->table}`
+                (
+                    id INT( 11 ) NOT NULL AUTO_INCREMENT ,
+                    uid INT( 11 ) NOT NULL ,
+                    user_login VARCHAR( 60 ) NOT NULL ,
+                    user_role VARCHAR( 255 ) NOT NULL ,
+                    time DATETIME DEFAULT '0000-00-00 00:00:00' NOT NULL ,
+                    ip VARCHAR( 100 ) NOT NULL ,
+                    login_result VARCHAR (1) ,
+                    data LONGTEXT NOT NULL ,
+                    PRIMARY KEY ( id ) ,
+                    INDEX ( uid, ip, login_result )
+                ) {$charset_collate};";
+            // phpcs:enable WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
 
-                update_option( "sll_db_ver", $this->db_ver );
-            }
+            require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
+            dbDelta($sql);
+            $done = $this->table_exists();
         }
 
+        if( $done )
+        {
+            update_option( 'sll_db_ver', $this->db_ver );
+            $this->installed_ver = $this->db_ver;
+        }
+    }
+
+    private function table_exists()
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        return (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $this->table ) ) );
     }
 
     /**
-    * Checks if the installed database version is the same as the db version of the current plugin
-    * calls the version specific function if upgrade is required
+    * Runs the installer when the database version is not the one of the current plugin
     */
     function update_db_check()
     {
-        if ( get_site_option( 'sll_db_ver' ) != $this->db_ver )
+        if ( $this->installed_ver !== $this->db_ver )
         {
-            switch( $this->db_ver )
-            {
-                case "1.1":
-                    $this->db_update_1_1();
-                    break;
-                case "1.2":
-                    $this->db_update_1_2();
-                    break;
-                case "1.3":
-                    $this->db_update_1_3();
-                    break;
-            }
+            $this->install();
         }
     }
 
     /**
-    * DB version specific updates
+    * Brings a table created by any older version up to the current structure.
+    * Every step checks the actual table first, so it is safe to run again.
+    *
+    * @return bool True when all needed changes succeeded.
     */
-    function db_update_1_1()
+    private function upgrade_table()
     {
-        /* this version adds a new field "login_result"
-         * check if this field exists
-         */
         global $wpdb;
 
-        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $fields = $wpdb->get_row(
-            $wpdb->prepare( 'SELECT * FROM %i LIMIT %d', $this->table, 1 ),
-            'ARRAY_A'
-        );
-        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-
-        if( !$fields ){
-            $this->install();
-            return;
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
+        $columns = array();
+        foreach ( (array) $wpdb->get_results( $wpdb->prepare( 'SHOW FULL COLUMNS FROM %i', $this->table ) ) as $column ) {
+            $columns[ $column->Field ] = $column;
         }
 
-        $field_names = array_keys( $fields );
-
-        if( !array_search('login_result', $field_names) )
-        {
-            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-            $insert = $wpdb->query(
-                $wpdb->prepare(
-                    'ALTER TABLE %i ADD COLUMN login_result varchar(1) NOT NULL AFTER ip, ADD INDEX (login_result)',
-                    $this->table
-                )
-            );
-            // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-
-            if( false !== $insert )
-                update_option( "sll_db_ver", $this->db_ver );
-
+        if ( ! isset( $columns['data'] ) ) {
+            return false;
         }
 
+        $ok = true;
+
+        // 1.1: login_result
+        if ( ! isset( $columns['login_result'] ) ) {
+            $ok = false !== $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i ADD COLUMN login_result varchar(1) NOT NULL AFTER ip, ADD INDEX (login_result)', $this->table ) ) && $ok;
+        }
+
+        // 1.2 and 1.3: user_role
+        if ( ! isset( $columns['user_role'] ) ) {
+            $ok = false !== $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i ADD COLUMN user_role varchar(255) NOT NULL AFTER user_login', $this->table ) ) && $ok;
+        } elseif ( 'varchar(255)' !== strtolower( $columns['user_role']->Type ) ) {
+            $ok = false !== $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i MODIFY user_role varchar(255) NOT NULL', $this->table ) ) && $ok;
+        }
+
+        // 1.4: older versions left the character set to the database default (often latin1)
+        $collation = (string) $columns['data']->Collation;
+        if ( 'utf8mb4' === $wpdb->charset && 0 !== strpos( $collation, 'utf8mb4_' ) ) {
+            $sql = $wpdb->prepare( 'ALTER TABLE %i CONVERT TO CHARACTER SET utf8mb4', $this->table );
+            if ( $wpdb->collate ) {
+                $sql .= $wpdb->prepare( ' COLLATE %i', $wpdb->collate );
+            }
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- both parts are prepared above
+            $ok = false !== $wpdb->query( $sql ) && $ok;
+        }
+        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
+
+        return $ok;
     }
-
-    function db_update_1_2()
-    {
-        /* this version adds a new field "user_role"
-         * check if this field exists
-         */
-        global $wpdb;
-
-        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $fields = $wpdb->get_row(
-            $wpdb->prepare( 'SELECT * FROM %i LIMIT %d', $this->table, 1 ),
-            'ARRAY_A'
-        );
-        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-
-        if( !$fields ){
-            $this->install();
-            return;
-        }
-
-        $field_names = array_keys( $fields );
-
-        if( !array_search('user_role', $field_names) )
-        {
-            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-            $insert = $wpdb->query(
-                $wpdb->prepare(
-                    'ALTER TABLE %i ADD COLUMN user_role varchar(30) NOT NULL AFTER user_login',
-                    $this->table
-                )
-            );
-            // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-
-            if( false !== $insert )
-                update_option( "sll_db_ver", $this->db_ver );
-
-        }
-    }
-
-     function db_update_1_3()
-     {
-         /**
-          * modifies column data length for user_role
-          */
-         global $wpdb;
-
-         // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-         $fields = $wpdb->get_row(
-             $wpdb->prepare( 'SELECT * FROM %i LIMIT %d', $this->table, 1 ),
-             'ARRAY_A'
-         );
-         // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-
-         if( !$fields ){
-             $this->install();
-             return;
-         }
-
-         // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-         $insert = $wpdb->query(
-             $wpdb->prepare(
-                 'ALTER TABLE %i MODIFY user_role varchar(255) NOT NULL',
-                 $this->table
-             )
-         );
-         // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-
-         if( false !== $insert )
-             update_option( "sll_db_ver", $this->db_ver );
-
-     }
 
     //Initializing Settings
     function settings_api_init()
@@ -502,8 +440,6 @@ if( !class_exists( 'SimpleLoginLog' ) )
         if ( isset( $_REQUEST['redirect_to'] ) ) { $data[$this->data_labels['Login Redirect']] = sanitize_text_field( wp_unslash( $_REQUEST['redirect_to'] ) ); }
         $data[$this->data_labels['User Agent']] = isset($_SERVER['HTTP_USER_AGENT']) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 
-        $serialized_data = serialize($data);
-
         $user_role = '';
         if( $uid ){
             $user = new WP_User( $uid );
@@ -514,17 +450,139 @@ if( !class_exists( 'SimpleLoginLog' ) )
 
         $values = array(
             'uid'           => $uid,
-            'user_login'    => $user_login,
-            'user_role'     => $user_role,
+            'user_login'    => mb_substr( (string) $user_login, 0, 60 ), // a longer value would make the insert fail
+            'user_role'     => mb_substr( $user_role, 0, 255 ),
             'time'          => current_time('mysql'),
-            'ip'            => isset($_SERVER['HTTP_X_FORWARDED_FOR']) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) : ( isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '' ),
+            'ip'            => $this->get_client_ip(),
             'login_result'  => $this->login_success,
-            'data'          => $serialized_data,
+            'data'          => $this->encode_data( $data ),
             );
 
         $format = array('%d', '%s', '%s', '%s', '%s', '%s', '%s');
 
         $this->save_data($values, $format);
+    }
+
+    /**
+     * Encode the details of a login for the "data" column.
+     * JSON output is plain ASCII, so the database character set cannot alter it.
+     *
+     * @param array $data Label => text.
+     * @return string
+     */
+    function encode_data( $data )
+    {
+        $json = wp_json_encode( $data );
+        return ( false === $json ) ? '{}' : $json;
+    }
+
+    /**
+     * Decode the "data" column. Never creates PHP objects.
+     *
+     * @param string $value JSON, or serialized data written before version 2.1.0.
+     * @return array Label => text, empty if the value is not readable.
+     */
+    function decode_data( $value )
+    {
+        $value = (string) $value;
+
+        if ( '' !== $value && '{' === $value[0] ) {
+            $data = json_decode( $value, true );
+        } else {
+            // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- legacy rows only, objects are not allowed
+            $data = @unserialize( $value, array( 'allowed_classes' => false ) );
+        }
+
+        // Drops anything that is not plain text, such as the placeholder of a refused object
+        return is_array( $data ) ? array_filter( $data, 'is_scalar' ) : array();
+    }
+
+    /**
+     * IP address of the visitor.
+     *
+     * X-Forwarded-For can be set to anything by the visitor, so it is only read when
+     * the request comes from a proxy listed with the filter below.
+     *
+     * @return string
+     */
+    function get_client_ip()
+    {
+        $remote = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+        $ip = filter_var( $remote, FILTER_VALIDATE_IP ) ? $remote : '';
+
+        /**
+         * Filters the reverse proxies allowed to give the visitor's IP address.
+         *
+         * @param string[] $proxies IP addresses or CIDR ranges. Default none.
+         */
+        $proxies = (array) apply_filters( 'simple_login_log_trusted_proxies', array() );
+
+        if ( '' === $ip || ! $proxies || empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+            return $ip;
+        }
+
+        // Each proxy appends the address it saw: read from the right, stop at the first untrusted one
+        $forwarded = explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) );
+        while ( $forwarded && $this->ip_in_ranges( $ip, $proxies ) ) {
+            $next = trim( array_pop( $forwarded ) );
+            if ( ! filter_var( $next, FILTER_VALIDATE_IP ) ) {
+                break;
+            }
+            $ip = $next;
+        }
+
+        return $ip;
+    }
+
+    /**
+     * @param string   $ip     Valid IP address.
+     * @param string[] $ranges IP addresses or CIDR ranges.
+     * @return bool
+     */
+    private function ip_in_ranges( $ip, $ranges )
+    {
+        $ip_bin = inet_pton( $ip );
+
+        foreach ( $ranges as $range ) {
+            $parts = explode( '/', trim( (string) $range ), 2 );
+            if ( ! filter_var( $parts[0], FILTER_VALIDATE_IP ) ) {
+                continue;
+            }
+
+            $net_bin = inet_pton( $parts[0] );
+            $max = strlen( $net_bin ) * 8;
+            if ( strlen( $net_bin ) !== strlen( $ip_bin ) || ( isset( $parts[1] ) && ! ctype_digit( $parts[1] ) ) ) {
+                continue;
+            }
+
+            $bits = isset( $parts[1] ) ? (int) $parts[1] : $max;
+            if ( $bits > $max ) {
+                continue;
+            }
+
+            $bytes = intdiv( $bits, 8 );
+            $rest = $bits % 8;
+            if ( substr( $ip_bin, 0, $bytes ) !== substr( $net_bin, 0, $bytes ) ) {
+                continue;
+            }
+            if ( 0 === $rest || ( ord( $ip_bin[ $bytes ] ) >> ( 8 - $rest ) ) === ( ord( $net_bin[ $bytes ] ) >> ( 8 - $rest ) ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Prevents a spreadsheet from running a CSV cell as a formula.
+     *
+     * @param mixed $value
+     * @return string
+     */
+    function csv_cell( $value )
+    {
+        $value = (string) $value;
+        return preg_match( '/^\s*[=+\-@]|^[\t\r\n]/', $value ) ? "'" . $value : $value;
     }
 
     function save_data($values, $format)
@@ -925,7 +983,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
             echo '</div>';
             echo '<div class="tablenav top">';
 
-                if( isset($this->opt['failed_attempts']) ){
+                if( ! empty( $this->opt['failed_attempts'] ) ){
                     echo '<div class="alignleft actions">';
                             $log_table->views();
                     echo '</div>';
@@ -1037,6 +1095,10 @@ if( !class_exists( 'SimpleLoginLog' ) )
         if($download)
         {
             check_admin_referer( 'ssl_export_log' );
+
+            if ( ! current_user_can( 'list_users' ) ) {
+                wp_die( esc_html__( 'Sorry, you are not allowed to access this page.', 'simple-login-log' ), '', array( 'response' => 403 ) );
+            }
 
             $where_json = ( isset($_GET['where']) && '' !== $_GET['where'] ) ? sanitize_text_field( wp_unslash( $_GET['where'] ) ) : false;
             
@@ -1209,7 +1271,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
 
         $i = 0;
         foreach($data as $row){
-            $tmp = unserialize($row['data']);
+            $tmp = $this->decode_data( $row['data'] );
             if(0 == $i)
             {
                 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fputcsv
@@ -1220,7 +1282,7 @@ if( !class_exists( 'SimpleLoginLog' ) )
             }, array_keys($tmp), array_values($tmp)) : array();
             $row['data'] = implode($row_data);
             // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fputcsv
-            fputcsv($fp, $row, ',', '"', '\\');
+            fputcsv( $fp, array_map( array( $this, 'csv_cell' ), $row ), ',', '"', '\\' );
             $i++;
         }
 
@@ -1334,8 +1396,9 @@ class SLL_List_Table extends WP_List_Table
                 }
                 break;
             case 'data':
-                $data = unserialize($item[$column_name]);
-                if(is_array($data))
+                global $sll;
+                $data = $sll->decode_data( $item[$column_name] );
+                if($data)
                 {
                     $output = '';
                     foreach($data as $k => $v)
