@@ -2,7 +2,7 @@
 Contributors: maxchirkov,apiosys
 Tags: login, log, users
 Requires at least: 6.5
-Tested up to: 7.1
+Tested up to: 7.2
 Stable tag: 2.1.0
 Requires PHP: 7.4
 License: MIT
