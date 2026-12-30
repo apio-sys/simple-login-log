@@ -56,7 +56,7 @@ Since version 2.1.0 the `X-Forwarded-For` header is ignored by default, because 
 
 == Changelog ==
 = Version 2.1.0 - 2026-12-30 =
-* Security: fixed a PHP object injection vulnerability. Login details are now stored as JSON, and entries from older versions are read without creating objects. Reported by Fernando Bortotti (FreeBSD Brasil) via Patchstack.
+* Security: fixed a PHP object injection vulnerability (CVE-2026-160012). Login details are now stored as JSON, and entries from older versions are read without creating objects. Reported by Fernando Bortotti (FreeBSD Brasil) via Patchstack.
 * Security: the log table now uses the character set of WordPress. Existing tables are converted on the first visit to the admin area.
 * Security: failed logins are no longer recorded when "Log Failed Attempts" is not selected.
 * Security: the `X-Forwarded-For` header is no longer trusted by default. If your site is behind a reverse proxy, see the FAQ.
